@@ -1,0 +1,92 @@
+# ===== Customer Ticket Classifier & Priority Tagger =====
+
+import pandas as pd
+import re
+import nltk
+from nltk.corpus import stopwords
+from nltk.stem import WordNetLemmatizer
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.model_selection import train_test_split
+from sklearn.naive_bayes import MultinomialNB
+from sklearn.pipeline import Pipeline
+from sklearn.metrics import accuracy_score, classification_report
+
+# Download nltk resources
+nltk.download('stopwords')
+nltk.download('wordnet')
+
+# 1️ Load the dataset
+data = pd.read_csv("yes.csv")  # replace with your CSV file
+
+# Merge subject + body as main text
+data['text'] = (data['subject'].fillna('') + ' ' + data['body'].fillna(''))
+
+# 2️Text cleaning
+stop_words = set(stopwords.words('english'))
+lemmatizer = WordNetLemmatizer()
+
+def clean_text(txt):
+    txt = str(txt).lower()
+    txt = re.sub(r"[^a-z0-9\s]", " ", txt)
+    words = txt.split()
+    words = [lemmatizer.lemmatize(w) for w in words if w not in stop_words]
+    return " ".join(words)
+
+data['text'] = data['text'].apply(clean_text)
+
+# 3️ Split into train/test with stratification to keep class balance
+# Category (queue)
+X = data['text']
+y_cat = data['queue']
+X_train_cat, X_test_cat, y_train_cat, y_test_cat = train_test_split(
+    X, y_cat, test_size=0.2, random_state=42, stratify=y_cat
+)
+
+# Priority
+y_prio = data['priority']
+X_train_prio, X_test_prio, y_train_prio, y_test_prio = train_test_split(
+    X, y_prio, test_size=0.2, random_state=42, stratify=y_prio
+)
+
+# 4️Build & train models
+cat_model = Pipeline([
+    ('tfidf', TfidfVectorizer(max_features=5000, ngram_range=(1,2))),
+    ('nb', MultinomialNB())
+])
+cat_model.fit(X_train_cat, y_train_cat)
+
+prio_model = Pipeline([
+    ('tfidf', TfidfVectorizer(max_features=5000, ngram_range=(1,2))),
+    ('nb', MultinomialNB())
+])
+prio_model.fit(X_train_prio, y_train_prio)
+
+# 5️ Evaluate models with zero_division=0 to suppress warnings
+cat_pred = cat_model.predict(X_test_cat)
+prio_pred = prio_model.predict(X_test_prio)
+
+print("=== Category Model ===")
+print("Accuracy:", round(accuracy_score(y_test_cat, cat_pred), 4))
+print(classification_report(y_test_cat, cat_pred, zero_division=0))
+
+print("=== Priority Model ===")
+print("Accuracy:", round(accuracy_score(y_test_prio, prio_pred), 4))
+print(classification_report(y_test_prio, prio_pred, zero_division=0))
+
+# 6️ Function to predict new tickets
+def predict_ticket(ticket_subject, ticket_body):
+    txt = clean_text(str(ticket_subject) + ' ' + str(ticket_body))
+    category = cat_model.predict([txt])[0]
+    priority = prio_model.predict([txt])[0]
+    return category, priority
+
+# Example prediction
+new_subject = "Cannot access my account"
+new_body = "I tried logging in several times, it keeps saying invalid password."
+cat, prio = predict_ticket(new_subject, new_body)
+
+print("\nExample Ticket Prediction:")
+print("Subject:", new_subject)
+print("Body:", new_body)
+print("Predicted Category:", cat)
+print("Predicted Priority:", prio)
